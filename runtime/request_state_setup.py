@@ -10,6 +10,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROJECT_MODEL_DIR = REPO_ROOT / "models/epfl-dlab/zip2zip-pp-Phi-3.5-mini-instruct"
 DEFAULT_MODEL_DIR = Path(os.environ.get("ZIP2ZIP_MODEL_DIR") or PROJECT_MODEL_DIR).expanduser()
+DEFAULT_BASE_MODEL_DIR = Path(
+    os.environ.get("PHI35_BASE_MODEL_DIR") or REPO_ROOT / "models/microsoft/Phi-3.5-mini-instruct"
+).expanduser()
 
 
 def require_model_dir(model_dir):

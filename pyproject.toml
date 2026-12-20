@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "zip2zip-experiments"
 version = "0.1.0"
-description = "Zip2Zip inference and tokenization experiments"
+description = "Zip2Zip inference, tokenization, prefix caching and speculative decoding experiments"
 requires-python = ">=3.10"
 dependencies = [
     "zip2zip==0.2.0",
@@ -17,4 +17,4 @@ dependencies = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["runtime*", "tokenization*", "prefix_cache*"]
+include = ["runtime*", "tokenization*", "prefix_cache*", "speculative_decoding*"]
