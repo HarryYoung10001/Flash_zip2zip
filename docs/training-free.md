@@ -40,13 +40,7 @@
 
 ### 输出一致性
 
-**两种动态调度都不满足逐题无损。** 在同一调度内复跑可复现。在不同调度之间，先比较压缩生成单元，再比较展开后的基础 ID 与停止处理后的最终文本，最后检查每道题的主分。表中均为与静态批次完全相同的题数。得失按主分计算，三个任务各 64 题简单合计，不使用综合分权重。
-
-|调度|生成单元一致|展开 ID 一致|文本一致|判分一致|变对|变错|答对|
-|---|---:|---:|---:|---:|---:|---:|---:|
-|静态|192|192|192|192|0|0|106|
-|动态移除|166|168|168|190|0|2|104|
-|移除并补位|136|138|138|184|5|3|108|
+两次评测的同调度轨迹一致。逐项的生成单元、展开 ID、文本和判分一致率统一放在[单卡报告](h100-inference.md#同一调度可复现切换调度会改变输出)。
 
 例如，`math500/test/algebra/1937.json` 在动态移除时第 98 个单元开始不同，主分和复核分都从对变错。补位时数学主分得 3 题、失 3 题，复核分得 3 题、失 4 题。不同的动态词有时可展开为相同基础 ID。小模型 FP32 的单元测试和同调度重复性都不能保证 BF16 不同调度间的逐题一致。
 
@@ -66,17 +60,20 @@ done
 
 ### 带负载记录的复测
 
-在允许使用的卡里选择一张启动前空闲的 H100，通过 UUID 绑定物理设备。监控器先取两次样本，要求没有计算进程、显存占用低于 256 MiB、GPU 利用率为零。运行时约每秒记录计算进程、显存、利用率、功耗、频率和温度。检查命令退出状态和 `monitor.json` 的 `single_process_observed`，有多个计算进程或采样间隔达到 3 秒时不采纳为单进程计时。采样无法排除相邻采样之间的短作业，也无法排除同机 CPU 和 I/O 竞争。
-
-三轮复测使用上表相同的 E3 权重、提示和分组。每种调度在每个执行顺位恰好出现一次。每轮先按任务计算静态总秒数除以候选总秒数，再报告三轮中位数与范围。复测只在生成单元、展开 ID 和最终文本与原记录一致时复用判分，其他题目留空。
+[设备监控](h100-inference.md#设备监控)给出空卡检查、采样和作废条件。下面复测种子 42、LongRoPE C 的 E3 第 8,000 步，要求本地具备[检查点及冻结题集](recovery-longrope.md)和 `outputs/recovery/bench-v3-e3/` 的同调度历史记录。没有空卡时立即退出。每项取前 64 题，静态与动态移除均分两批各 32 题，补位上限为 32 个活跃请求。三轮轮换调度顺序，计时不含加载、预热、评分和写盘。
 
 ```bash
+mkdir -p outputs/recovery
 out=$(mktemp -d outputs/recovery/timed.XXXXXXXX)
-export TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=2
-export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-.train/bin/python -m recovery.idle_gpu --gpus 1,6 --wait 1200 --output "$out/watch" -- \
+export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+export OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=2 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+.train/bin/python -m recovery.idle_gpu --gpus 0,1,2,3,4,5,6,7 --wait 0 --output "$out/watch" -- \
     .train/bin/python -u -m recovery.bench_balanced --rounds 3 --output "$out/paired"
 ```
+
+检查 `watch/monitor.json` 的 `returncode == 0` 且 `single_process_observed == true`。在 `paired/overall.json` 中按轮先合计三项任务耗时，再跨轮取中位数。另报请求、基础 ID 和模型单元吞吐量及峰值显存。每种调度以本次首轮为对照，检查后两轮的 `repeat_exact` 是否均为 192。逐题原始输出和各任务的汇总在 `paired/` 下。
+
+只对与同调度历史生成单元、展开 ID、文本和停止信息一致的记录复用原评分。缺失评分显示为空。需要重建历史记录时，先按上节运行三项任务并将结果保存在 `outputs/recovery/bench-v3-e3/`，保留已有目录。
 
 在独立目录运行已有 LongRoPE 权重的完整主任务可用下列命令。最后一条只允许同一模型、同一题集、相同评分与其他配置下的调度对比。
 

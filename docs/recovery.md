@@ -2,7 +2,9 @@
 
 [首轮运行记录](recovery-run.md) · [数据构建](recovery-data.md) · [难度筛选](recovery-selection.md) · [评测及验收](recovery-eval.md) · [模型与数据摘要](../recovery/experiment.lock.json)
 
-本轮从原始 Phi-3.5-mini-instruct 出发，验证三个问题。修复混合语料中的题间边界并加入独立任务能否恢复解题和编程能力？同等训练预算下按压缩难度选题是否有额外收益？把部分低秩更新限制到已消费的 HyperToken，是否能在保留压缩收益的同时减少基础能力损失？
+本文记录首轮无缩放实验。当前底模使用[原生 LongRoPE 重训的 E3](recovery-longrope.md)。
+
+首轮从原始 Phi-3.5-mini-instruct 出发，验证三个问题。修复混合语料中的题间边界并加入独立任务能否恢复解题和编程能力？同等训练预算下按压缩难度选题是否有额外收益？把部分低秩更新限制到已消费的 HyperToken，是否能在保留压缩收益的同时减少基础能力损失？
 
 | 组 | 数据 | 主干 | 对照含义 |
 |---|---|---|---|
