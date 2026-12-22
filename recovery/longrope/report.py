@@ -390,7 +390,7 @@ def report():
     if "best_E10_by_score" in result:
         best = result["best_E10_by_score"]
         lines.append(
-            f"当前综合分最高的优化方案为 {best['name']}，距 Phi {best['remaining']:.3f} 分。"
+            f"预设 E10 候选中综合分最高的方案为 {best['name']}，距 Phi {best['remaining']:.3f} 分。中间对照检查点单列，不参与该排名。"
         )
     for name, item in result["interactions"].items():
         tag = "跨版本" if item["cross_version"] else "同版本"

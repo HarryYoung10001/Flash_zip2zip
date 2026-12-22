@@ -73,13 +73,23 @@ def measure(rows, history, first):
             row[label + "_expanded"] = row["expanded_ids"] == other["expanded_ids"]
             row[label + "_emitted"] = row["emitted_ids"] == other["emitted_ids"]
             row[label + "_match"] = row[label + "_expanded"] and row[label + "_emitted"]
-        # Never reuse a score when the trajectory or the scored text differs.
-        matched = row["historical_match"] and row["text"] == old["text"]
+            row[label + "_exact"] = row[label + "_match"] and all(
+                row.get(key) == other.get(key)
+                for key in (
+                    "text",
+                    "stop_char",
+                    "truncated",
+                    "batch_slots",
+                    "overshoot",
+                )
+            )
+        matched = row["historical_exact"]
         for key in ("correct", "math_checked", "delimited", "program_status"):
             if key in old:
                 row[key] = old[key] if matched else None
     seconds = sum({r["batch_id"]: r["batch_seconds"] for r in rows}.values())
     units = sum(r["output_units"] for r in rows)
+    base_tokens = sum(r["output_base"] for r in rows)
     slots = sum(r["batch_slots"] for r in rows)
     missing = sum(r["correct"] is None for r in rows)
     correct = None if missing else sum(r["correct"] for r in rows)
@@ -88,7 +98,8 @@ def measure(rows, history, first):
         "seconds": seconds,
         "peak_mib": max(r["peak_allocated_bytes"] for r in rows) / 2**20,
         "requests_per_second": len(rows) / seconds,
-        "base_tokens_per_second": sum(r["output_base"] for r in rows) / seconds,
+        "base_tokens": base_tokens,
+        "base_tokens_per_second": base_tokens / seconds,
         "units": units,
         "slots": slots,
         "utilization": units / slots,
@@ -101,6 +112,7 @@ def measure(rows, history, first):
             None if missing else sum(r["math_checked"] for r in rows)
         )
     for label in ("historical", "repeat"):
+        result[label + "_exact"] = sum(r[label + "_exact"] for r in rows)
         for field in ("expanded", "emitted", "match"):
             key = label + "_" + field
             result[key + ("es" if field == "match" else "")] = sum(r[key] for r in rows)
@@ -134,6 +146,34 @@ def summary(records):
     return result
 
 
+def overall(records, rounds):
+    """Aggregate all three tasks within a round before computing medians."""
+    result = {}
+    for mode in MODES:
+        totals = []
+        for index in range(1, rounds + 1):
+            group = [r for r in records if r["mode"] == mode and r["round"] == index]
+            if sorted(r["task"] for r in group) != sorted(eval_data.P0):
+                raise ValueError(f"Incomplete round {index} for {mode}")
+            seconds = sum(r["seconds"] for r in group)
+            totals.append(
+                {
+                    "seconds": seconds,
+                    "requests_per_second": sum(r["n"] for r in group) / seconds,
+                    "base_tokens_per_second": sum(r["base_tokens"] for r in group)
+                    / seconds,
+                    "units_per_second": sum(r["units"] for r in group) / seconds,
+                    "peak_mib": max(r["peak_mib"] for r in group),
+                    "repeat_exact": sum(r["repeat_exact"] for r in group),
+                }
+            )
+        result[mode] = {
+            "rounds": totals,
+            "median": {k: median(r[k] for r in totals) for k in totals[0]},
+        }
+    return result
+
+
 def run(output, rounds):
     order = orders(rounds)
     spec = resolve(OUT / "42/C", "E3")
@@ -155,6 +195,7 @@ def run(output, rounds):
             "rounds": rounds,
             "order": order,
             "history": str(HISTORY),
+            "packed_impl": "dense",
             "visible": os.getenv("CUDA_VISIBLE_DEVICES"),
             "device": torch.cuda.get_device_name(),
         },
@@ -188,6 +229,7 @@ def run(output, rounds):
                 records.append(metrics)
             evaluation.atomic(output / "records.json", records)
             evaluation.atomic(output / "summary.json", summary(records))
+    evaluation.atomic(output / "overall.json", overall(records, rounds))
     return summary(records)
 
 

@@ -40,6 +40,7 @@ def test_reference_score_requires_matching_trajectory_and_text():
         {"expanded_ids": [2, 1]},
         {"emitted_ids": [2]},
         {"text": "different"},
+        {"stop_char": 2},
     ]:
         value = dict(original, **changed)
         metrics = b.measure([value], [old], [original])
@@ -49,7 +50,7 @@ def test_reference_score_requires_matching_trajectory_and_text():
         assert (
             metrics["repeat_matches"]
             == metrics["historical_matches"]
-            == int("text" in changed)
+            == int("text" in changed or "stop_char" in changed)
         )
     with pytest.raises(ValueError, match="prompt"):
         b.measure([dict(original, prompt_hash="other")], [old], [original])
@@ -127,6 +128,12 @@ def test_complete_benchmark_using_mock_timers(tmp_path, monkeypatch):
     assert len(list(output.glob("*/round-*.json"))) == 27
     records = json.loads((output / "records.json").read_bytes())
     assert len(records) == 27
+    totals = json.loads((output / "overall.json").read_bytes())
+    assert totals["static"]["median"]["seconds"] == 24
+    assert totals["refill"]["median"]["seconds"] == 4
+    assert totals["compact"]["median"]["repeat_exact"] == 192
+    assert totals["compact"]["median"]["units_per_second"] == 16
+    assert totals["static"]["median"]["base_tokens_per_second"] == 16
     assert json.loads((output / "summary.json").read_bytes()) == summary
     for task in tasks:
         for mode in b.MODES:
