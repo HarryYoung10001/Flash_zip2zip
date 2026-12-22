@@ -27,6 +27,8 @@ SUITES = {
     "regression": ("ifeval", "gsm8k", "gsm8k_zero", *eval_data.PPL),
 }
 LONG = "long"
+# Only implementations passing the monitored E3 suite may enter evaluation.
+VALIDATED_PACKED = ("dense",)
 
 
 def cases(suite, directory=DATA):
@@ -151,7 +153,7 @@ def load(exp, mode):
     return m, tok, cfg
 
 
-def batch_protocol(root, requested=None, *, refill_batches=1, suite=None):
+def batch_protocol(root, requested=None, *, refill_batches=1, suite=None, packed_impl="dense"):
     """Keep existing sweeps on a single scoring and batch protocol across jobs."""
     # LongRoPE seeds and both training modes form a single comparison.
     if root.name in ("B", "C") and root.parent.name.isdigit():
@@ -161,6 +163,8 @@ def batch_protocol(root, requested=None, *, refill_batches=1, suite=None):
     modes = set()
     for previous in configs:
         saved = read(previous)
+        if saved.get("packed_impl", "dense") != packed_impl:
+            raise ValueError(f"Different packed implementation in {previous}")
         if "rescored_from" in saved:
             raise ValueError("Use a separate output root for new inference")
         if saved["protocol"] == 2:
@@ -230,14 +234,17 @@ def penalty(exp, group, tok, cfg, suite, root=OUT):
 
 
 def run(
-    name, suite, *, spec=None, root=OUT, directory=DATA, compact=None, refill_batches=1
+    name, suite, *, spec=None, root=OUT, directory=DATA, compact=None, refill_batches=1,
+    packed_impl="dense",
 ):
+    if packed_impl not in VALIDATED_PACKED:
+        raise ValueError("Unvalidated packed implementation")
     torch.manual_seed(42)
     random.seed(42)
     exp = spec or experiment(name)
     dest = root / "eval" / name / suite
     mode_flag = batch_protocol(
-        root, compact, refill_batches=refill_batches, suite=suite
+        root, compact, refill_batches=refill_batches, suite=suite, packed_impl=packed_impl
     )
     if refill_batches > 1 and exp.policy:
         raise ValueError("Refill is unavailable with per-request intervention policies")
@@ -251,6 +258,8 @@ def run(
         refill_batches=refill_batches,
     )
     config = dest / "settings.json"
+    if not config.exists() or "packed_impl" in read(config):
+        options["packed_impl"] = packed_impl
     if config.exists() and read(config) != options:
         raise ValueError(f"Evaluation changed {dest}")
     evaluation.atomic(config, options)
@@ -283,6 +292,7 @@ def run(
                     group,
                     mode,
                     compact=bool(mode_flag),
+                    packed_impl=packed_impl,
                     max_live=32 if refill_batches > 1 else None,
                     policy=policy,
                     rebuild_rope=task == "ruler"
@@ -349,6 +359,7 @@ if __name__ == "__main__":
         default=1,
         help="Queue N main/off batches per window with at most 32 live",
     )
+    parser.add_argument("--packed-impl", choices=VALIDATED_PACKED, default="dense")
     args = parser.parse_args()
     spec, data_dir = None, DATA
     if args.longrope_root:
@@ -365,5 +376,6 @@ if __name__ == "__main__":
         root=args.root or OUT,
         directory=data_dir,
         compact=args.compact,
+        packed_impl=args.packed_impl,
         refill_batches=args.refill_batches,
     )

@@ -46,6 +46,8 @@ def reuse(root, name, suite):
     records = cases(suite)
     settings = bench.settings(spec, suite, records, explicit=True, compact=bench.batch_protocol(root))
     previous = read(src / "settings.json")
+    if previous.pop("packed_impl", "dense") != "dense":
+        return False
     for key in ("name", "base"):
         previous["experiment"][key] = settings["experiment"][key]
     if previous != settings:

@@ -98,7 +98,7 @@ def forward_step(lm, engine, base, inputs, mask, cache):
 def generate(model, tok, cfg, samples, arm, budget=512, gate_path=None, threshold=0.0, *,
              options=DEFAULT_OPTIONS, final_line=False, emitted_budget=False,
              stop_check=None, max_context=None, policy=None, rebuild_rope=False, compact=True,
-             max_live=None):
+             max_live=None, packed_impl="dense", trace=None):
     """The only data exposed to the generator are the prompt, its ID and the policy."""
     if budget < 1 or not samples:
         raise ValueError("Empty batch or invalid token budget")
@@ -136,7 +136,7 @@ def generate(model, tok, cfg, samples, arm, budget=512, gate_path=None, threshol
         batch = [units[i] for i in group]
         x, mask = pad_left(batch, pad, device, as_lists=compressed)
         if compressed:
-            return Packed(model, cfg, batch, budget), x, mask
+            return Packed(model, cfg, batch, budget, packed_impl, trace), x, mask
         return None, x, mask
 
     # Outputs and stopping state live in original order. Only forward inputs,
@@ -163,7 +163,7 @@ def generate(model, tok, cfg, samples, arm, budget=512, gate_path=None, threshol
             short, crossed, cache = False, True, None
             inputs = [units[0]+emitted[0]]
             if compressed:
-                engine = Packed(model, cfg, units, budget-slots[0])
+                engine = Packed(model, cfg, units, budget-slots[0], packed_impl, trace)
             else:
                 inputs = torch.tensor(inputs, device=device)
         logits, cache = forward_step(lm, engine, base, inputs, mask, cache)
@@ -178,7 +178,11 @@ def generate(model, tok, cfg, samples, arm, budget=512, gate_path=None, threshol
             width = max(len(units[i]) + len(emitted[i]) for i in active)
             mask = join_cache(cache, other_cache, mask, m, width)
             if compressed:
+                if trace:
+                    trace.mark("kv_join")
                 engine.append(other, cfg, [units[i] + emitted[i] for i in active])
+                if trace:
+                    trace.mark("table_join")
             logits = torch.cat((logits, extra))
             del other, other_cache, extra
         for i in active:
@@ -192,7 +196,15 @@ def generate(model, tok, cfg, samples, arm, budget=512, gate_path=None, threshol
         if policy is not None:
             logits = policy(logits, [units[i] for i in active], [emitted[i] for i in active],
                             [expanded[i] for i in active], pending, rust if compressed else None)
-        winners = logits.argmax(-1).tolist()
+        if trace:
+            trace.mark("prepare_selection")
+            trace.observe(logits, active, engine, slots)
+        chosen = logits.argmax(-1)
+        if trace:
+            trace.mark("argmax")
+        winners = chosen.tolist()
+        if trace:
+            trace.mark("readback", bytes=8 * len(winners), copies=1)
         booked = None
         if arm in ("C1", "C2") and any(active and v >= base for active, v in zip(pending, winners, strict=True)):
             booked = rust.get_codebooks()
@@ -244,9 +256,15 @@ def generate(model, tok, cfg, samples, arm, budget=512, gate_path=None, threshol
         if compact and not all(pending):
             keep = [j for j, valid in enumerate(pending) if valid]
             indices = torch.tensor(keep, device=device, dtype=torch.long)
+            if trace:
+                trace.mark("stop")
             select_cache(cache, indices)
+            if trace:
+                trace.mark("kv_select")
             if compressed:
                 engine.select(keep, indices)
+                if trace:
+                    trace.mark("table_select")
             if hasattr(policy, "select_rows"):
                 policy = policy.select_rows(keep)
             mask = mask.index_select(0, indices)

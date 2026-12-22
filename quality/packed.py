@@ -70,10 +70,33 @@ def join_cache(cache, incoming, mask, incoming_mask, width):
     return torch.cat((align(mask, 1), align(incoming_mask, 1)))
 
 
+IMPLEMENTATIONS = ("dense", "active", "bucket128")
+
+
+def dynamic_head(h, outputs, spans, ends, impl, trace=None):
+    cap = outputs.size(1)
+    width = cap if impl == "dense" else max(ends)
+    if impl == "bucket128":
+        width = min(cap, (width + 127) // 128 * 128)
+    if not width:
+        return h.new_full((*h.shape[:2], cap), -torch.inf)
+    table = outputs if width == cap else outputs[:, :width]
+    joint = torch.bmm(h, table.transpose(-2, -1))
+    if trace:
+        trace.mark("bmm")
+    joint.masked_fill_(spans[:, None, :width] == 0, -torch.inf)
+    return joint if width == cap else F.pad(joint, (0, cap - width), value=-torch.inf)
+
+
 class Packed:
     """Use a single scatter per cache for the entire batch, retaining native shapes."""
 
-    def __init__(self, model, cfg, units, budget):
+    def __init__(self, model, cfg, units, budget, impl="dense", trace=None):
+        self.trace = trace
+        self.impl = impl
+        if impl not in IMPLEMENTATIONS:
+            raise ValueError(impl)
+        self.ends = [0] * len(units)
         if not units or budget < 1 or not all(units):
             raise ValueError("Expected a nonempty batch of prompts and a positive budget")
         self.model = model
@@ -86,7 +109,6 @@ class Packed:
         self.width = cfg["max_subtokens"]
         self.cap = cfg["max_codebook_size"]
         self.rust = ActiveBooks(cfg, self.batch)
-        # Preserve HyperLinear's bmm shape even when only a few rows are installed.
         shape = (self.batch, self.cap)
         self.inputs = self.weight.new_zeros((*shape, self.weight.shape[1]))
         self.outputs = self.head.weight.new_zeros((*shape, self.head.weight.shape[1]))
@@ -98,6 +120,8 @@ class Packed:
 
     def select(self, keep, indices):
         """Drop finished requests between two forwards, preserving slot IDs."""
+        if self.impl != "dense" or self.trace:
+            self.ends = [self.ends[i] for i in keep]
         self.rust.select(keep)
         self.batch = len(keep)
         self.batch_base = self.batch_base[:self.batch]
@@ -110,7 +134,9 @@ class Packed:
         # The Rust API cannot append managers. Rebuild its small CPU index from
         # committed units only. The encoders' tables are already on the device.
         self.rust = ActiveBooks(cfg, self.batch)
-        self.rust.update_codebooks(consumed)
+        _, slots = self.rust.update_codebooks(consumed)
+        if self.impl != "dense" or self.trace:
+            self.ends = [max(row, default=-1) + 1 for row in slots]
         self.batch_base = torch.arange(self.batch, device=self.weight.device)[:, None] * self.cap
         for attr in ("inputs", "outputs", "spans", "offset"):
             setattr(self, attr, torch.cat((getattr(self, attr), getattr(other, attr))))
@@ -122,6 +148,12 @@ class Packed:
 
     def _install(self, x_ids):
         rows, slots = self.rust.update_codebooks(x_ids)
+        if self.trace:
+            self.trace.mark("rust", added=sum(map(len, slots)))
+        if self.impl != "dense" or self.trace:
+            for i, row in enumerate(slots):
+                if row:
+                    self.ends[i] = max(self.ends[i], max(row) + 1)
         n = max(map(len, slots))
         if n == 0:
             return
@@ -131,22 +163,36 @@ class Packed:
         for b, indices in enumerate(slots):
             source.extend(range(b * n, b * n + len(indices)))
             dest.extend(b * self.cap + i for i in indices)
+        if self.trace:
+            self.trace.mark("metadata")
         src, dst = self._long([source, dest]).unbind()
         updates = self._long(rows).view(self.batch, n, self.width)
+        if self.trace:
+            self.trace.mark("update_transfer", bytes=8 * (2 * len(source) + updates.numel()), copies=2)
         spans = updates.view(-1, self.width).index_select(0, src).ne(self.pad).sum(-1).clamp_min_(1)
         self.spans.view(-1).index_copy_(0, dst, spans)
+        if self.trace:
+            self.trace.mark("span_scatter")
         for table, encoder, weight in ((self.inputs, self.model.input_encoder, self.weight),
                                        (self.outputs, self.model.output_encoder, self.head.weight)):
             new = encoder(updates, weight, self.pad).flatten(0, 1)
+            if self.trace:
+                self.trace.mark("input_encoder" if table is self.inputs else "output_encoder")
             table.flatten(0, 1).index_copy_(0, dst, new.index_select(0, src))
+            if self.trace:
+                self.trace.mark("scatter")
 
     @torch.inference_mode()
     def step(self, x_ids, mask, cache, first):
         if self.steps_remaining < 1 or len(x_ids) != self.batch or first != (self.position_ids is None):
             raise ValueError("Invalid batch, prefill flag or generation length")
         self.steps_remaining -= 1
+        if self.trace:
+            self.trace.begin(first, self.batch)
         self._install(x_ids)
         ids = self._long(x_ids)
+        if self.trace:
+            self.trace.mark("ids_transfer", bytes=8 * ids.numel(), copies=1)
         valid = mask[:, -ids.size(1):].bool()
         dynamic = ids >= self.base
         slots = (ids - self.base).clamp_min(0)
@@ -158,11 +204,19 @@ class Packed:
         extra = F.embedding(self.batch_base + slots, self.inputs.flatten(0, 1))
         embeds = torch.where(dynamic[..., None], extra, direct)
         route = {"consumed_hyper": dynamic} if getattr(self.lm.model, "uses_consumed_gate", False) else {}
+        if self.trace:
+            self.trace.mark("gather")
         out = self.lm.model(inputs_embeds=embeds, attention_mask=mask, position_ids=self.position_ids,
                             past_key_values=cache, use_cache=True, **route)
         h = out.last_hidden_state[:, -1:]
+        if self.trace:
+            self.trace.mark("prefill" if first else "decode")
         logits = F.linear(h, self.head.weight, self.head.bias)
-        joint = torch.bmm(h, self.outputs.transpose(-2, -1))
-        joint.masked_fill_(self.spans[:, None, :] == 0, -torch.inf)
+        if self.trace:
+            self.trace.mark("base_head")
+        joint = dynamic_head(h, self.outputs, self.spans, self.ends, self.impl, self.trace)
         full = torch.cat((logits[:, :, :self.base], joint, logits[:, :, self.base:]), dim=-1)
+        if self.trace:
+            self.trace.mark("mask_cat", ends=self.ends.copy())
+            self.trace.check(h, self, joint)
         return full[:, -1], out.past_key_values
