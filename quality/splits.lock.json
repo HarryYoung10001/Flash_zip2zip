@@ -1,0 +1,38 @@
+{
+  "dev": {
+    "counts": {
+      "gsm8k": 90,
+      "mbpp": 90
+    },
+    "sha256": "7f37fc3a0904a1e34214ba44eb0ed75cd1e7b65b2be26df2065d91ebe90b9931"
+  },
+  "history": {
+    "counts": {
+      "gsm8k": 1319,
+      "humaneval": 16
+    },
+    "sha256": "cf2481f96820dc1eec8f97f26b084c717e02fd866ba0e296684e6ca21af699f8"
+  },
+  "regression": {
+    "counts": {
+      "ifeval": 100,
+      "ruler": 100
+    },
+    "sha256": "a375a0663053fcae390b8b7b244879fa32e1858cc542ed470f68bf18424e0175"
+  },
+  "test": {
+    "counts": {
+      "gsm8k": 512,
+      "humaneval": 148,
+      "mbpp": 500
+    },
+    "sha256": "e9ee83f37309acd119f998038e3fe1c2fd540440846886278a473282126c3282"
+  },
+  "train": {
+    "counts": {
+      "gsm8k": 256,
+      "mbpp": 256
+    },
+    "sha256": "d766350daae15bf3dd7095106aec9cad8be90427ca313a8fcc369cba9daa3811"
+  }
+}

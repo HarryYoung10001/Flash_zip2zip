@@ -221,6 +221,7 @@ class GenerationResult:
     private_hits: int
     prefix_hits: int
     draft_lookup_us: tuple[float, ...]
+    stop_char: int | None = None
 
 
 def shallow_cache(layers: tuple[tuple[torch.Tensor, torch.Tensor], ...]) -> DynamicCache:
@@ -378,13 +379,19 @@ class Phi35SpeculativeEngine:
         *,
         max_new_tokens: int = 512,
         draft_override: Callable[[tuple[int, ...], int], Iterable[int]] | None = None,
+        use_draft: bool = True,
+        stop_check: Callable[[Sequence[int], list[int]], int | None] | None = None,
     ) -> GenerationResult:
         """Generate greedy outputs, keeping one token pending in the final KV.
 
         The optional override injects proposals for deterministic verifier tests.
+        With use_draft=False, use the same KV snapshot for ordinary greedy decoding.
+        A text stop can occur inside an accepted block, even at character zero.
         """
         if max_new_tokens < 1:
             raise ValueError("max_new_tokens must be positive")
+        if not use_draft and draft_override is not None:
+            raise ValueError("draft_override requires drafting")
         prompt = tuple(prompt_ids)
         prefix = self.snapshot.prefix_ids
         if prompt[:len(prefix)] != prefix:
@@ -405,18 +412,21 @@ class Phi35SpeculativeEngine:
         ttft_ms = (perf_counter() - start) * 1000
 
         generated = [first]
-        request = self.snapshot.draft_index.new_request(
-            suffix, mode=self.mode, draft_k=self.draft_k
-        )
-        request.append(generated)
+        stop_char = stop_check((first,), generated) if stop_check else None
+        request = None
+        if use_draft:
+            request = self.snapshot.draft_index.new_request(
+                suffix, mode=self.mode, draft_k=self.draft_k
+            )
+            request.append(generated)
         decode_forwards = draft_steps = proposed_tokens = accepted_tokens = 0
         private_hits = prefix_hits = 0
         lookup_us = []
-        while len(generated) < max_new_tokens and generated[-1] not in self.stop_ids:
+        while stop_char is None and len(generated) < max_new_tokens and generated[-1] not in self.stop_ids:
             # Leave room for the verifier's correction or bonus token.
             cap = min(self.draft_k, max_new_tokens - len(generated) - 1)
             tokens, source = (), None
-            if cap:
+            if cap and request is not None:
                 lookup_start = perf_counter()
                 if draft_override is None:
                     proposal = request.propose()
@@ -437,6 +447,16 @@ class Phi35SpeculativeEngine:
             greedy = logits.argmax(dim=-1).tolist()
             del logits
             emitted, accepted = match_draft(tokens, greedy, self.stop_ids)
+            if stop_check is None:
+                generated.extend(emitted)
+            else:
+                for i, token in enumerate(emitted, 1):
+                    generated.append(token)
+                    stop_char = stop_check((token,), generated)
+                    if stop_char is not None:
+                        emitted = emitted[:i]
+                        accepted = min(accepted, i)
+                        break
             decode_forwards += 1
             accepted_tokens += accepted
 
@@ -446,14 +466,14 @@ class Phi35SpeculativeEngine:
             keep = prev_cache_len + len(emitted)
             cache.crop(keep)
             _assert_cache_length(cache, keep, self.num_layers)
-            generated.extend(emitted)
-            request.append(emitted)
+            if request is not None:
+                request.append(emitted)
 
         self.synchronize()
         return GenerationResult(
             tuple(generated), cache, ttft_ms, perf_counter() - start, decode_forwards,
             draft_steps, proposed_tokens, accepted_tokens, private_hits, prefix_hits,
-            tuple(lookup_us),
+            tuple(lookup_us), stop_char,
         )
 
 

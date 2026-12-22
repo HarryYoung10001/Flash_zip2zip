@@ -16,5 +16,36 @@ dependencies = [
     "peft==0.18.0",
 ]
 
+[project.optional-dependencies]
+quality = [
+    "numpy>=1.26",
+    "pyarrow==26.0.1",
+    "wasmtime==51.0.0",
+    "absl-py==2.5.1",
+    "immutabledict==4.3.1",
+    "langdetect==1.0.9",
+    "nltk==3.10.4",
+    "PyYAML==6.0.5",
+    "tenacity==9.2.1",
+    "wonderwords==3.0.1",
+    "pytest>=8,<10",
+]
+
+recovery = [
+    "zip2zip-experiments[quality]",
+    "math-verify==0.9.0",
+    "datasets==3.1.0",
+    "antlr4-python3-runtime==4.11.0",
+    "magika==1.0.3",
+    "pyahocorasick==2.3.1",
+    "xxhash==4.1.0",
+    "pypdf==7.4.2",
+    "zstandard==0.26.0",
+]
+
+[tool.setuptools.package-data]
+recovery = ["*.lock.json", "validation/*.lock.json"]
+quality = ["splits.lock.json"]
+
 [tool.setuptools.packages.find]
-include = ["runtime*", "tokenization*", "prefix_cache*", "speculative_decoding*"]
+include = ["runtime*", "tokenization*", "prefix_cache*", "quality*", "recovery*", "speculative_decoding*"]

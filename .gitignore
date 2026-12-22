@@ -19,7 +19,13 @@ checkpoints/
 datasets/
 runs/
 outputs/
+papers/
 *.log
 
 # Rust build artifacts
 target/
+
+# Recovery training environment
+.train/
+
+*.egg-info/

@@ -1,0 +1,49 @@
+{
+  "upstream": "e4125ad10b51419104cf648998aec0640f520560",
+  "models": {
+    "microsoft/Phi-3.5-mini-instruct": {
+      "revision": "2fe192450127e6a83f7441aef6e3ca586c338b77",
+      "files": {
+        "model-00001-of-00002.safetensors": "c5214cdb995ed3dd716add8d9efbfe016b76bb2f1c4c1e6c1c6a95497d7a8837",
+        "config.json": "224de4f6a15b9d2a89695ec04b7f7ab2dd93a008a506979925e5a88cb5804974",
+        "generation_config.json": "71ff75d883319b53e16cbb8c7b61363a5138e3d342fc79dd96c2b1cb208d8ff8",
+        "tokenizer.json": "9e2ae3d66819f163cdcfedba5078f3a3af8118c2712491ed60912f77886bda6f",
+        "model-00002-of-00002.safetensors": "41246eed2b75b66526339c5d32d6f7acdefe0bd24180f97c74303f4656877344"
+      }
+    },
+    "epfl-dlab/zip2zip-pp-Phi-3.5-mini-instruct": {
+      "revision": "6531c3c9490e4510c6fc9101d806e4ffa945f5bb",
+      "files": {
+        "model-00001-of-00004.safetensors": "e418f89f84b5f0fbb18afb40d6483213890a6a55a909e8abd8fe7ecd0c6dabee",
+        "config.json": "21ab80354d659d1159a464be060f9da53123d23096768148cc2a51ac1173cb3a",
+        "generation_config.json": "1aee7b4c37be8c72c75d80e046543b2b9d56b83833835cbee9713a9f4b862393",
+        "tokenizer.json": "3cb815b904d82b82b25dcd90edd00e71a5ee5443472ad611bcb84f1339300647",
+        "zip2zip_config.json": "6149fcf6986b1eaba49da6824266a9cecd055dbece3a444c141284b37f53153c",
+        "model-00002-of-00004.safetensors": "3199c1bcfe8c2bd3104727e248872de15cfffcfd79691e87b4a8391d0090c2b6",
+        "model-00003-of-00004.safetensors": "e754d90a07c8dc7a6ffe61412a101088ac04415aedb93ab2e4b0c72342a40963",
+        "model-00004-of-00004.safetensors": "1051fa2e642927ca03426964982d9725b13f49a63ac89abd6a6c38d0950a7181",
+        "zip2zip_encoders.safetensors": "5893c9a27a423ad9de3107b62d764ad027d97e9c29ab05a6804d5e8ca2648c1c"
+      }
+    }
+  },
+  "bibliography": {
+    "https://arxiv.org/pdf/2610.13605v1": "4662e894af134e6308c0be874862b139afe64d03eefc95326cfcf90aba9b88e5",
+    "https://arxiv.org/pdf/2404.07965": "ae9dcc41c4ff9876aec62ae93454b9cff836a8574e1e529ed0333d564e5d41cf",
+    "https://arxiv.org/pdf/2402.04333": "ef06fcf400ee4660cd6eed3ba8d74cfea0debfbc88f25aaafcb14f3bf3101aa0",
+    "https://arxiv.org/pdf/2410.24198": "7440fe1a4ffcdd6981d0c17ea2b8bf6967fcb3c08ed4d347120971588aec750d",
+    "https://arxiv.org/pdf/2604.26355": "499669efa753239e4b8b03e324d416ac238484497732e0f8363305c1e3567696",
+    "https://arxiv.org/pdf/2311.03079": "bf4a205fbfb39717c4fa898c23fd9beb67c15e1390ef21a6a38fb04e0444c5a0",
+    "https://arxiv.org/pdf/2512.19219": "1a1685f4eefd9ad9d41606b74c3903233a3f699c805fd4855541081f4d2b7081",
+    "https://arxiv.org/pdf/2610.05800": "a2544885198a28fe32559be43e7e2e9b3f3c1a4ab517bff422f003349ab51074",
+    "https://arxiv.org/pdf/2510.02312": "71c2b391b4b36fc420a530ba18d8c8049c694c1af0b27167323efb15d8c9df59",
+    "https://arxiv.org/pdf/2607.22334": "341d34838d7c76b9ae9449f0ab169cf8d20822be0012297413aaff220b73a949"
+  },
+  "inputs": {
+    "mix-final.jsonl": "a3b9d04408265893ebb9ed53b1ac604bd8ce117907cfd2a431e2052156ed4542",
+    "math.jsonl": "b16f430a37123f61fdf3d138339f934581c88eef2098a9dc2ea09f2cf3b31f02",
+    "code.jsonl": "d3abddae82bfdc3991e3248ede8c59bc3a69127bf1f378413add1a08a65a7337",
+    "eval/cases.jsonl": "fdab81e48f8777951e05d75139f693bb08954a4ab25c5c5c6621dd6bcc947607",
+    "eval/exclude.jsonl": "1609dd04f995d3952729abead4020cd6977cc79dbd5f860be926731630f4b3c6",
+    "demo-exclude.json": "5b3c033aa025c4d62b3dcf455c2ab91c225fb4ed5009a183f0eedbcb19d20970"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "KodCode/KodCode-V1": {
+    "revision": "97d81f0695ddd7c5c02bfe16436db9a17a4a21e5",
+    "shards": {
+      "data/train-00000-of-00015.parquet": "4f572ead849ffed59012afa9a4aabf67add1538792bf49a268c486a75de68724",
+      "data/train-00001-of-00015.parquet": "62a45303582e2f4c8684dd7df184862adce037651c564d66e527cb7e99f87b07",
+      "data/train-00002-of-00015.parquet": "f9e60b3cc8e45b8b5cfad72800eadb3d79fa58425b72dc4caa5d80563e57390d",
+      "data/train-00003-of-00015.parquet": "aadbbf5182fd77ca9256d778c368f801eabf9ab093935101362808a28c5a6a45",
+      "data/train-00004-of-00015.parquet": "ffef5bb1949c1481d5e6f7fd7339b99610f8e459153a6824c37c9a23d2eeae3f",
+      "data/train-00005-of-00015.parquet": "d0ac58440bab5cd0f2f6cb289f198160430c9beb65fe1a2279603a2da3e02f58",
+      "data/train-00006-of-00015.parquet": "826c783de127514660a712bd5d71f53387a05b73d72968cb17a34e1b4cee4ab5",
+      "data/train-00007-of-00015.parquet": "91f409e0ff16a442c53d44afda2e70efee0dc9d6b81488abd1f5f58d33a2d8fc",
+      "data/train-00008-of-00015.parquet": "dc1d104ad4805f787e8e86efcdae8e8244036463ba1b4e15b3e152fa7f7b8f70",
+      "data/train-00009-of-00015.parquet": "b57e9d45f0e97fa96cd1caabc5e472bba379d7f88f08f7e0d822cdd5d816d4a3",
+      "data/train-00010-of-00015.parquet": "32ae629d2c29116bdd187fb88c1af7343a2dd41809af337e3818b71f37cec10f",
+      "data/train-00011-of-00015.parquet": "1eca0b968b4ce285d40da86dd4e7ccb0ac4c8bb92f8a9e1019ea1b36804a78a0",
+      "data/train-00012-of-00015.parquet": "3dc3a7f5f118ff6082722582822ed7608c677926cbf6421af287d280b87ced16",
+      "data/train-00013-of-00015.parquet": "07a6a8a2b4eff953beb674d65c7d2e061f937f78ffb3c29288123051a5b022e5"
+    }
+  },
+  "nvidia/OpenMathInstruct-2": {
+    "revision": "469216e3f46f4dacf476b382e192485ea51a143e",
+    "shards": {
+      "data/train_1M-00000-of-00003.parquet": "93700f39cdc87994f2c9a6ad62e1d62e09467793f57d376cfab722757ff26e1c",
+      "data/train_1M-00001-of-00003.parquet": "c208b3cda82903d9923cb0b1286b30ce9de0d2e56641cac32435b171be36b912",
+      "data/train_1M-00002-of-00003.parquet": "1a42cf7139b60ece5e14623626e1a0b9cdaadd5460704183395780ce26849e51"
+    }
+  }
+}

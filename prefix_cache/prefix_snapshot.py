@@ -145,6 +145,11 @@ class PrefixCacheEngine:
         # even an empty cache, silently copying the tensors in shallow mode.
         # Give every request independent layer objects with explicit ownership.
         cache = DynamicCache()
+        cache.prefix_prefill = True
+        if hasattr(self.model.base_model.model, "context_gate"):
+            recent = snapshot.prefix_unit_ids[-7:]
+            cache.gate_history = torch.tensor([[int(u >= self.manager.initial_vocab_size) for u in recent]],
+                                              device=self.device)
         for key, value in snapshot.kv_cache_layers:
             layer = DynamicLayer()
             layer.keys = key.clone() if mode == 'deep' else key
