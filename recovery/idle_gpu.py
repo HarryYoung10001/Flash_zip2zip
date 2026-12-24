@@ -9,6 +9,7 @@ import os
 import subprocess
 import time
 from contextlib import ExitStack, contextmanager
+from functools import cache
 from pathlib import Path
 
 LOCKS = Path("outputs/recovery/longrope/locks")
@@ -27,7 +28,39 @@ def query(kind, fields, uuid=None):
     )
 
 
+@cache
+def nvml_device(uuid):
+    import pynvml
+
+    pynvml.nvmlInit()
+    return pynvml, pynvml.nvmlDeviceGetHandleByUUID(uuid)
+
+
+def nvml_snapshot(uuid):
+    """Avoid launching two nvidia-smi processes per GPU per sample on busy hosts."""
+    nv, handle = nvml_device(uuid)
+    mem = nv.nvmlDeviceGetMemoryInfo(handle, version=nv.nvmlMemory_v2)
+    return {
+        "index": str(nv.nvmlDeviceGetIndex(handle)),
+        "uuid": nv.nvmlDeviceGetUUID(handle),
+        "name": nv.nvmlDeviceGetName(handle),
+        "utilization.gpu": str(nv.nvmlDeviceGetUtilizationRates(handle).gpu),
+        "memory.used": str(mem.used // 2**20),
+        "memory.total": str(mem.total // 2**20),
+        "power.draw": str(nv.nvmlDeviceGetPowerUsage(handle) / 1000),
+        "clocks.sm": str(nv.nvmlDeviceGetClockInfo(handle, nv.NVML_CLOCK_SM)),
+        "temperature.gpu": str(
+            nv.nvmlDeviceGetTemperature(handle, nv.NVML_TEMPERATURE_GPU)
+        ),
+        "driver_version": nv.nvmlSystemGetDriverVersion(),
+        "pids": [p.pid for p in nv.nvmlDeviceGetComputeRunningProcesses(handle)],
+        "time": time.time(),
+    }
+
+
 def snapshot(uuid):
+    if os.environ.get("FLASHZIP_NVML") == "1":
+        return nvml_snapshot(uuid)
     [row] = query("gpu", FIELDS, uuid)
     apps = query("compute-apps", "gpu_uuid,pid,used_memory", uuid)
     return {**row, "time": time.time(), "pids": [int(app["pid"]) for app in apps]}

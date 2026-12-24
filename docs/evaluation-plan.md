@@ -34,6 +34,8 @@
 
 ```bash
 set -eu
+export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+export OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=2 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 gpu=0
 ckpt=outputs/recovery/longrope/42/C
 out=$(mktemp -d outputs/recovery/joint.XXXXXXXX)
@@ -43,7 +45,7 @@ for order in "R0 R2 E3" "R2 E3 R0" "E3 R0 R2"; do
     round=$((round + 1))
     run="$out/round-$round"
     for arm in $order; do
-        .train/bin/python -m recovery.idle_gpu --gpus "$gpu" --wait 0 \
+        .train/bin/python -m recovery.idle_gpu --gpus "$gpu" --wait 120 \
             --output "$run/watch-$arm" -- \
             .train/bin/python -m recovery.validation.bench "$arm" main \
             --longrope-root "$ckpt" --root "$run/results" \
@@ -55,7 +57,10 @@ for order in "R0 R2 E3" "R2 E3 R0" "E3 R0 R2"; do
             > "$run/E3-vs-$base.json"
     done
 done
+CUDA_VISIBLE_DEVICES='' .train/bin/python -m recovery.joint_report "$out"
 ```
+
+[离线汇总](../recovery/joint_report.py)复查监控、模型顺位、题号、批次成员、计时和逐题结果，并把三轮数据及中位数、范围写到 `$out/summary.json`，同时生成[汇总表](../recovery/joint_tables.py) `$out/summary.md`。切换进程后利用率读数可能尚未回落，`--wait 120` 允许等候设备空闲，等待时间在生成计时外。若已启动的计时不合格，保留该轮目录，整轮另测。
 
 ### 主表与判读
 
@@ -88,6 +93,33 @@ done
 
 沿用三轮轮换顺序。从已分词的输入开始，到最终文本解码结束，报告首个输出延迟和整题延迟的中位数、P95、64 题总用时、正确数及每答对一题的成本。热命中与计入一次快照构建的总时间分列。新结果只在本组内比较，不能从批量吞吐量推算单请求延迟。
 
+### 单请求复现
+
+[CUDA 入口](../recovery/bench_gsm64.py)复用原 64 题脚本的提示、贪心循环和首个显式数值答案评分。三组按模型的 `generation_config.json` 统一以 32000、32001、32007 为停止 ID。预检检查两个请求的 KV 长度、词典与基础位置。每次加载后先建一次快照并热身 8 个展开 ID，再计一次新快照构建。正式请求按题号顺序执行，快照只读检查、评分和写盘在计时外。
+
+沿用上文的环境变量。将 `gpu` 改为本组分配的 H100 物理卡号。第 0 轮只跑两题预检，汇总时排除。
+
+```bash
+set -eu
+gpu=1
+prefix=$(mktemp -d outputs/recovery/gsm64.XXXXXXXX)
+echo "$prefix"
+round=0
+for order in "R0 R2 E3" "R0 R2 E3" "R2 E3 R0" "E3 R0 R2"; do
+    flags=()
+    if [ "$round" = 0 ]; then flags+=(--pilot); fi
+    run="$prefix/round-$round"
+    for arm in $order; do
+        .train/bin/python -m recovery.idle_gpu --gpus "$gpu" --wait 120 \
+            --output "$run/watch-$arm" -- \
+            .train/bin/python -m recovery.bench_gsm64 "$arm" \
+            --output "$run/$arm" "${flags[@]}"
+    done
+    round=$((round + 1))
+done
+CUDA_VISIBLE_DEVICES='' .train/bin/python -m recovery.joint_report "$prefix" --prefix
+```
+
 ## 四、汇报中可直接复用的资料
 
 - **P7–P8。** 已有的[单卡 H100 记录](h100-inference.md)覆盖短答、长答、共享前缀、原始 Phi 投机解码和 E3 批量调度。保留各自的权重和样本数。各项加速比不能相乘。
@@ -95,3 +127,53 @@ done
 - **P12。** 沿用[长文检索记录](recovery-longrope.md)。E3 在 4K、8K、16K、32K 的唯一正确数字率分别为 96.5%、48.0%、31.5%、19.5%。每档单针和四键各 100 题。披露长文退化，暂不归因或追加训练。
 
 原始预测、监控日志和权重留在实验机。仓库更新汇总表、运行配置与对应的代码版本。
+
+## 本次运行记录
+
+后续[推理耗时归因与加速实验](latency-audit.md)另测了等展开预算、动态补位、固定文本、门控开销和分段 CUDA Graph。诊断数据与本节的三轮主评测分别报告。
+
+2026-12-24 从 `48ab78ef89ab356c29b8625f4b969e71c1fed005` 启动主评测。主评测与单请求组各用一张独立的 H100 80GB HBM3，各组内部串行轮换。仅在三轮完整、监控与逐题校验均通过后生成各组的 `summary.json` 和 `summary.md`。原始预测、监控、环境清单和脚本摘要保存在实验机。
+
+| 组别 | GPU UUID | 本地目录 | 通过校验后生成的表格 |
+|---|---|---|---|
+| 批量 32 | `GPU-41845ddd-f031-1d8b-cd6e-dc81b6c34702` | `outputs/recovery/joint.3iscsCvT/` | `docs/h100-main-20261224.md` |
+| 共享前缀，批量 1 | `GPU-9bc63324-4a20-1f46-029c-9a2e23042135` | `outputs/recovery/joint.3iscsCvT/prefix/` | `docs/h100-gsm64-20261224.md` |
+
+- Python 3.12.13、PyTorch 2.5.1+cu124、Transformers 4.57.1、zip2zip 0.2.0、zip2zip-compression 0.3.3、Wasmtime 51.0.0。驱动 595.91.07。
+- 原始 Phi revision `2fe192450127e6a83f7441aef6e3ca586c338b77`，发布版 revision `6531c3c9490e4510c6fc9101d806e4ffa945f5bb`。两者的权重已按本机清单核对。[E3 权重](recovery-longrope.md) SHA-256 为 `705788a773a1f55751c204c0f87701749558a90f5442dd3143dbcde9512f7ab2`。
+- 三项主评测题集指纹为 `28b37c4cb5b5e6c8dba4856d0c5779f45f26f6e3711d43448c6c15bebc7d4a79`。单请求组 64 条输入的指纹为 `b7c8d728a587500cb369d06a2b038137ab325d0645dc1518cd7b9bd4b2c48866`，共享 769 个基础 ID。新增 CUDA 入口和同步改动的 SHA-256 在各轮 `settings.json` 的 `code` 字段，汇总脚本的摘要见主目录 `code.sha256`。
+- 主评测首次启动使用 `--wait 0`。单请求组预检时有一次设备切换等候超时，未启动下一模型，原记录保留在 `prefix-startup/`。随后改为最多等待 120 秒，在新目录重跑三组预检。主评测如在加载模型前遇到同样的等候超时，按原顺序从尚未启动的模型继续。两种等待设置都要求连续两次确认设备空闲。
+
+### 追加并行测量
+
+0 号卡保留全量单卡主评测，1 号卡测单请求。2–7 号卡另跑一份可提前查看的分批结果。按冻结顺序给 38 批从 0 编号，批号除以 6 的余数决定分片。每批在三轮内使用同一张 H100、相同题目顺序和批次成员。每张卡独立按原顺序轮换模型。六卡的 1,164 题按题号重组，每轮各题只计一次。
+
+[并行报告](../recovery/shard_report.py)按轮验证同卡、顺位、监控、指纹、批次和逐题覆盖。每轮结束后将分卡用时、逐题配对质量和有效压缩写入 `outputs/recovery/joint.3iscsCvT/parallel/summary.md` 和 `summary.json`。三轮全部通过后生成 `docs/h100-parallel-20261224.md`。累计生成秒数为各批同步时间之和，不能当作六卡并行的实际等待时间。单卡主表只使用 0 号卡的完整三轮，两个结果集不能合并扩大样本量。同机并行还可能产生 CPU 和存储竞争。
+
+首次同时加载六张卡时，监控最大间隔达到 5.49 秒，超过原有 3 秒门槛。相关运行已停，原日志与预测保留在 `archived-gap/`。改用常驻 NVML 监控进程并将启动错开 6 秒，保留原单进程与间隔校验。批量主评测从第一轮重跑，单请求保留预检及前两轮，从第三轮重跑。六卡分片也从第一轮重跑。启动脚本及版本见本次主目录的 `eight.sh` 和 `parallel/code.sha256`。
+
+从仓库根目录复现八卡运行时，使用全新目录，保留上文的线程与显存分配配置。每个进程单独写入日志，批量和单请求报告仍使用上文的离线汇总命令。
+
+```bash
+set -eu
+out=$(mktemp -d outputs/recovery/joint.XXXXXXXX)
+mkdir "$out/parallel"
+.train/bin/python -m pip install --target "$out/monitor-lib" nvidia-ml-py==13.620.70
+export PYTHONPATH="$PWD/$out/monitor-lib" FLASHZIP_NVML=1
+pids=()
+for gpu in {0..7}; do
+    case "$gpu" in
+        0) args=("$out" 0 main) ;;
+        1) args=("$out/prefix" 1 prefix) ;;
+        *) args=("$out/parallel/shard-$((gpu-2))" "$gpu" shard "$((gpu-2))" 6) ;;
+    esac
+    bash recovery/run_shards.sh "${args[@]}" > "$out/gpu-$gpu.log" 2>&1 &
+    pids+=("$!")
+    sleep 6
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+export CUDA_VISIBLE_DEVICES=''
+.train/bin/python -m recovery.shard_report "$out/parallel" --count 6
+.train/bin/python -m recovery.joint_report "$out" --prefix
+.train/bin/python -m recovery.joint_report "$out"
+```

@@ -2,7 +2,7 @@
 
 Zip2Zip++ 在每个请求内建立词典。模型选中一个动态词时，一步可以输出 2–4 个基础 token。这里研究三个问题：哪些片段值得合并，压缩如何影响回答质量，以及省下的生成步数能否转化为更短的推理时间。
 
-[研究路线](docs/recovery-next-steps.md) · [模型对照](docs/recovery-longrope.md) · [H100 计时](docs/h100-inference.md) · [历史实验](docs/zip2zip-improvements.md)
+[研究路线](docs/recovery-next-steps.md) · [模型对照](docs/recovery-longrope.md) · [三模型评测与运行记录](docs/evaluation-plan.md#本次运行记录) · [耗时归因与加速实验](docs/latency-audit.md) · [解码优化与验收](docs/decode-optimizations.md) · [H100 计时](docs/h100-inference.md) · [历史实验](docs/zip2zip-improvements.md)
 
 ## 研究底模
 

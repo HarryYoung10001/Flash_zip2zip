@@ -12,7 +12,7 @@ from pathlib import Path
 import torch
 
 from quality import data, evaluation, scoring, storage
-from recovery import eval_data, eval_math, eval_ppl, evaluate, model
+from recovery import decode_options, eval_data, eval_math, eval_ppl, evaluate, model
 from recovery.corpus_verify import final_box, symbolic_match
 from recovery.setup import sha256
 
@@ -235,7 +235,7 @@ def penalty(exp, group, tok, cfg, suite, root=OUT):
 
 def run(
     name, suite, *, spec=None, root=OUT, directory=DATA, compact=None, refill_batches=1,
-    packed_impl="dense",
+    packed_impl="dense", decode_graph="off", lora_impl="native", measure_decode=False,
 ):
     if packed_impl not in VALIDATED_PACKED:
         raise ValueError("Unvalidated packed implementation")
@@ -243,6 +243,14 @@ def run(
     random.seed(42)
     exp = spec or experiment(name)
     dest = root / "eval" / name / suite
+    decode = decode_options.config(name, decode_graph, lora_impl, measure_decode)
+    if decode:
+        if (
+            suite != "main" or exp.rope != "C" or exp.base != name
+            or exp.ablation or exp.policy or compact is True or refill_batches != 1
+        ):
+            raise ValueError("Decode options require static main with --longrope-root and LongRoPE C")
+        compact = False
     mode_flag = batch_protocol(
         root, compact, refill_batches=refill_batches, suite=suite, packed_impl=packed_impl
     )
@@ -257,6 +265,10 @@ def run(
         compact=mode_flag,
         refill_batches=refill_batches,
     )
+    if decode:
+        options["decode"] = decode
+        if dest.exists():
+            raise ValueError("Use a fresh directory for monitored decode timings")
     config = dest / "settings.json"
     if not config.exists() or "packed_impl" in read(config):
         options["packed_impl"] = packed_impl
@@ -274,54 +286,60 @@ def run(
         m, tok, cfg = load(exp, options["rope"])
         mode = "R0" if name == "R0" else "R1" if suite == "off" else "R2"
         scorer = evaluate.Scorer()
+    def warmup():
+        decode_options.warm_batches(m, tok, cfg, todo, mode)
+
+    if decode and mode_flag is not False:
+        raise ValueError("Cannot use optimized decode with a legacy batch protocol")
     try:
-        for i, group in enumerate(todo):
-            task = group[0]["task"]
-            policy = penalty(exp, group, tok, cfg, suite, root)
-            if task in eval_data.PPL:
-                torch.cuda.synchronize()
-                start = time.monotonic()
-                rows = [eval_ppl.score_document(m, tok, cfg, group[0], mode)]
-                torch.cuda.synchronize()
-                elapsed = time.monotonic() - start
-            else:
-                rows = evaluate.timed_generate(
-                    m,
-                    tok,
-                    cfg,
-                    group,
-                    mode,
-                    compact=bool(mode_flag),
-                    packed_impl=packed_impl,
-                    max_live=32 if refill_batches > 1 else None,
-                    policy=policy,
-                    rebuild_rope=task == "ruler"
-                    and (options["rope"] == "C" or name == "R0"),
+        with decode_options.session(m if todo else None, name, decode, warmup) as runtime:
+            for i, group in enumerate(todo):
+                task = group[0]["task"]
+                policy = penalty(exp, group, tok, cfg, suite, root)
+                if task in eval_data.PPL:
+                    torch.cuda.synchronize()
+                    start = time.monotonic()
+                    rows = [eval_ppl.score_document(m, tok, cfg, group[0], mode)]
+                    torch.cuda.synchronize()
+                    elapsed = time.monotonic() - start
+                else:
+                    rows = evaluate.timed_generate(
+                        m,
+                        tok,
+                        cfg,
+                        group,
+                        mode,
+                        compact=bool(mode_flag),
+                        packed_impl=packed_impl,
+                        max_live=32 if refill_batches > 1 else None,
+                        policy=policy,
+                        rebuild_rope=task == "ruler"
+                        and (options["rope"] == "C" or name == "R0"),
+                    )
+                    elapsed = rows[0]["batch_seconds"]
+                for j, (case, row) in enumerate(zip(group, rows, strict=True)):
+                    if row["id"] in done:
+                        continue
+                    row["seconds"] = elapsed / len(rows)
+                    row["gpu"] = os.environ.get("CUDA_VISIBLE_DEVICES")
+                    if policy:
+                        row.update(policy.stats[j])
+                    if task not in eval_data.PPL:
+                        score(scorer, case, row, legacy=mode_flag is None, tok=tok)
+                        if mode_flag is None:
+                            row.pop("math_checked", None)
+                    journal.append(row)
+                    done.add(row["id"])
+                print(
+                    name,
+                    suite,
+                    i + 1,
+                    len(todo),
+                    len(done),
+                    round(elapsed, 2),
+                    torch.cuda.max_memory_allocated() // 2**20,
+                    flush=True,
                 )
-                elapsed = rows[0]["batch_seconds"]
-            for j, (case, row) in enumerate(zip(group, rows, strict=True)):
-                if row["id"] in done:
-                    continue
-                row["seconds"] = elapsed / len(rows)
-                row["gpu"] = os.environ.get("CUDA_VISIBLE_DEVICES")
-                if policy:
-                    row.update(policy.stats[j])
-                if task not in eval_data.PPL:
-                    score(scorer, case, row, legacy=mode_flag is None, tok=tok)
-                    if mode_flag is None:
-                        row.pop("math_checked", None)
-                journal.append(row)
-                done.add(row["id"])
-            print(
-                name,
-                suite,
-                i + 1,
-                len(todo),
-                len(done),
-                round(elapsed, 2),
-                torch.cuda.max_memory_allocated() // 2**20,
-                flush=True,
-            )
     finally:
         journal.close()
     rates = defaultdict(lambda: [0, 0])
@@ -336,7 +354,10 @@ def run(
         raise ValueError("Missing evaluation rows")
     evaluation.atomic(
         dest / "done.json",
-        {"n": len(done), "rates": {k: a / max(1, b) for k, (a, b) in rates.items()}},
+        {
+            "n": len(done), "rates": {k: a / max(1, b) for k, (a, b) in rates.items()},
+            **({"decode": runtime} if decode else {}),
+        },
     )
 
 
@@ -360,6 +381,7 @@ if __name__ == "__main__":
         help="Queue N main/off batches per window with at most 32 live",
     )
     parser.add_argument("--packed-impl", choices=VALIDATED_PACKED, default="dense")
+    decode_options.add_arguments(parser)
     args = parser.parse_args()
     spec, data_dir = None, DATA
     if args.longrope_root:
@@ -378,4 +400,7 @@ if __name__ == "__main__":
         compact=args.compact,
         packed_impl=args.packed_impl,
         refill_batches=args.refill_batches,
+        decode_graph=args.decode_graph,
+        lora_impl=args.lora_impl,
+        measure_decode=args.measure_decode,
     )

@@ -191,6 +191,8 @@ def load_workload(models=ModelDirs(), gsm8k_path=None):
 def sync(device):
     if device.type == "mps":
         torch.mps.synchronize()
+    elif device.type == "cuda":
+        torch.cuda.synchronize(device)
 
 
 def forward(model, ids, total_length, cache, device):
